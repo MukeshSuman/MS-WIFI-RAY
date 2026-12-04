@@ -4,3 +4,8 @@ data
 **/__pycache__
 **/*.pyc
 .DS_Store
+
+.env
+admin_password
+session_secret
+.env.*

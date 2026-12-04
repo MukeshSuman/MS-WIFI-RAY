@@ -11,3 +11,8 @@ session_secret
 # Docker data volume and macOS junk
 data/
 .DS_Store
+
+# Local settings with the password
+.env
+.env.*
+!.env.example

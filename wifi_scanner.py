@@ -20,12 +20,15 @@ Save isi computer ke MAC folder mein hota hai:
 Koi extra library nahi chahiye - sirf Python 3.7+ (Windows / Linux / Mac).
 """
 import argparse
+import ctypes
+import ctypes.util
 import ipaddress
 import json
 import os
 import platform
 import re
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -35,7 +38,29 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.environ.get("WIFI_DATA_DIR", HERE)
+
+
+def load_env(path):
+    """.env se settings padho. Pehle se set environment variable ko nahi badalta."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        key, sep, value = line.strip().partition("=")
+        key = key.strip()
+        if not sep or not key or key.startswith("#"):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+load_env(os.environ.get("WIFI_ENV_FILE") or os.path.join(HERE, ".env"))
+DATA_DIR = os.path.join(HERE, os.environ.get("WIFI_DATA_DIR") or "")
+DATA_DIR = os.path.normpath(DATA_DIR)
 SYSTEM = platform.system()
 STORE_FILES = {
     "known_devices": "known_devices.json",
@@ -203,9 +228,19 @@ _scanner_mac_cache = {}
 def _usable_mac(mac):
     if not mac or len(mac) != 17:
         return ""
-    if mac in ("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"):
+    if mac in ("00:00:00:00:00:00", "02:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"):
         return ""
     return mac
+
+
+def known_mac(mac):
+    """Blank when the value is missing or a placeholder, so a later probe cannot wipe a real MAC."""
+    if not mac or mac in ("?", "-"):
+        return ""
+    try:
+        return _usable_mac(norm_mac(mac))
+    except Exception:
+        return ""
 
 
 def _mac_darwin(ip):
@@ -234,6 +269,17 @@ def _mac_darwin(ip):
         elif stripped.startswith("inet ") and len(stripped.split()) > 1 and stripped.split()[1] == ip:
             hit = True
     return take() or found
+
+
+def _mac_from_networksetup(iface):
+    if not iface or not IFACE_OK.fullmatch(iface):
+        return ""
+    try:
+        out = subprocess.run(["networksetup", "-getmacaddress", iface], capture_output=True, text=True, timeout=3).stdout
+    except Exception:
+        return ""
+    match = MAC_RE.search(out)
+    return _usable_mac(norm_mac(match.group(1))) if match else ""
 
 
 def _mac_linux(ip):
@@ -296,7 +342,7 @@ def scanner_mac():
     if cached:
         return cached
     if SYSTEM == "Darwin":
-        mac = _mac_darwin(ip)
+        mac = _mac_darwin(ip) or _mac_from_networksetup(wifi_device())
     elif SYSTEM == "Windows":
         mac = _mac_windows(ip)
     else:
@@ -538,12 +584,10 @@ def probe_present(net, my_ip, previous=(), holdout=()):
         ip = str(row.get("ip") or "")
         if ip:
             before[ip] = neighbor_token(ip)
-    for ip in before:
-        forget_arp(ip)
     hosts = [str(h) for h in net.hosts()]
     with ThreadPoolExecutor(max_workers=80) as ex:
         alive = {ip for ip, ok in zip(hosts, ex.map(ping_quick, hosts)) if ok}
-    arp = read_arp(net)
+    arp = fill_macs(read_arp(net), alive)
     confirmed = confirm_ips(net, my_ip, previous, alive, arp, before, holdout)
     ips = set(arp) | alive | confirmed
     try:
@@ -551,42 +595,145 @@ def probe_present(net, my_ip, previous=(), holdout=()):
             ips.add(my_ip)
     except ValueError:
         pass
-    own = scanner_mac()
+    own = known_mac(scanner_mac())
     rows = []
     for ip in sorted(ips, key=ipaddress.ip_address):
         rows.append({
             "ip": ip,
-            "mac": arp.get(ip) or (own if ip == my_ip else "?"),
+            "mac": known_mac(arp.get(ip)) or (own if ip == my_ip else ""),
             "confirmed": ip in confirmed,
         })
     return rows
 
 
+def _mac_from_text(text):
+    match = MAC_RE.search(text or "")
+    if not match:
+        return ""
+    mac = known_mac(match.group(1))
+    if not mac or int(mac[:2], 16) & 1:
+        return ""
+    return mac
+
+
+def _arp_bin():
+    if SYSTEM == "Darwin" and os.path.isfile("/usr/sbin/arp"):
+        return "/usr/sbin/arp"
+    return "arp"
+
+
+def _darwin_arp_table(net):
+    """Read the kernel ARP table. The arp command can miss neighbors that ping already reached."""
+    if SYSTEM != "Darwin":
+        return {}
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    except Exception:
+        return {}
+    ctl_net, pf_route, net_rt_flags, rtf_llinfo = 4, 17, 2, 0x400
+    mib = (ctypes.c_int * 6)(ctl_net, pf_route, 0, socket.AF_INET, net_rt_flags, rtf_llinfo)
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 6, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+        return {}
+    buf = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 6, buf, ctypes.byref(size), None, 0) != 0:
+        return {}
+    data = buf.raw[:size.value]
+    table = {}
+    off = 0
+    while off + 4 <= len(data):
+        msglen = struct.unpack_from("H", data, off)[0]
+        if msglen < 92 or off + msglen > len(data):
+            break
+        addrs = struct.unpack_from("i", data, off + 12)[0]
+        pos = off + 92
+        ip = mac = ""
+        bit = 1
+        for _ in range(8):
+            if addrs & bit:
+                if pos >= off + msglen:
+                    break
+                sa_len = data[pos]
+                if sa_len < 2 or pos + sa_len > off + msglen:
+                    break
+                family = data[pos + 1]
+                if bit == 1 and family == socket.AF_INET and sa_len >= 8:
+                    ip = socket.inet_ntoa(data[pos + 4:pos + 8])
+                elif family == 18 and sa_len >= 8:
+                    nlen = data[pos + 5]
+                    alen = data[pos + 6]
+                    start = pos + 8 + nlen
+                    if alen == 6 and start + 6 <= pos + sa_len:
+                        mac = known_mac(":".join("%02X" % b for b in data[start:start + 6]))
+                pos += (sa_len + 3) & ~3
+            bit <<= 1
+        if ip and mac:
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                addr = None
+            if addr is not None and addr in net and addr not in (net.network_address, net.broadcast_address):
+                if not (int(mac[:2], 16) & 1):
+                    table[ip] = mac
+        off += msglen
+    return table
+
+
+def arp_mac(ip):
+    """Ek IP ka MAC. Bulk table khali ho to yahin se bharo."""
+    if SYSTEM == "Darwin":
+        cmd = [_arp_bin(), "-n", ip]
+    elif SYSTEM == "Windows":
+        cmd = ["arp", "-a", ip]
+    else:
+        cmd = ["ip", "neigh", "show", ip]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout
+    except Exception:
+        return ""
+    return _mac_from_text(out)
+
+
 def read_arp(net):
     """OS ki ARP table padho: IP -> MAC (ping ke baad isme sab aa jate hain)."""
-    cmds = [["ip", "neigh"], ["arp", "-a"]] if SYSTEM == "Linux" else [["arp", "-a"]]
-    table = {}
+    if SYSTEM == "Linux":
+        cmds = [["ip", "neigh"], ["arp", "-an"]]
+    elif SYSTEM == "Darwin":
+        cmds = [[_arp_bin(), "-an"], [_arp_bin(), "-a"]]
+    else:
+        cmds = [["arp", "-a"]]
+    table = _darwin_arp_table(net) if SYSTEM == "Darwin" else {}
     for cmd in cmds:
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=8).stdout
         except Exception:
             continue
         for line in out.splitlines():
-            ipm, macm = IP_RE.search(line), MAC_RE.search(line)
-            if not ipm or not macm:
+            ipm = IP_RE.search(line)
+            if not ipm:
                 continue
-            ip, mac = ipm.group(1), norm_mac(macm.group(1))
+            ip, mac = ipm.group(1), _mac_from_text(line)
             try:
                 addr = ipaddress.ip_address(ip)
             except ValueError:
                 continue
-            if addr not in net or addr in (net.network_address, net.broadcast_address):
-                continue
-            if mac in ("FF:FF:FF:FF:FF:FF", "00:00:00:00:00:00") or int(mac[:2], 16) & 1:
+            if not mac or ip in table or addr not in net or addr in (net.network_address, net.broadcast_address):
                 continue
             table[ip] = mac
-        if table:
+        if table and SYSTEM != "Darwin":
             break
+    return table
+
+
+def fill_macs(table, ips):
+    """Jin IP ka MAC table mein nahi, unka alag se poochho."""
+    missing = [ip for ip in ips if not known_mac(table.get(ip))]
+    if not missing:
+        return table
+    with ThreadPoolExecutor(max_workers=20) as ex:
+        for ip, mac in ex.map(lambda item: (item, arp_mac(item)), missing):
+            if mac:
+                table[ip] = mac
     return table
 
 
@@ -672,7 +819,7 @@ def scan_once(subnet=None, no_ports=False, online=False, announce=False, previou
     with ThreadPoolExecutor(max_workers=100) as ex:
         alive = {ip for ip, ok in zip(hosts, ex.map(ping, hosts)) if ok}
 
-    arp = read_arp(net)
+    arp = fill_macs(read_arp(net), alive)
     confirmed = confirm_ips(net, my_ip, previous, alive, arp, before, holdout) if previous else None
     ips = set(arp) | alive
     if ipaddress.ip_address(my_ip) in net:
@@ -686,19 +833,34 @@ def scan_once(subnet=None, no_ports=False, online=False, announce=False, previou
     with ThreadPoolExecutor(max_workers=50) as ex:
         info = {ip: (h, p) for ip, h, p in ex.map(details, ips)}
 
-    arp.update(read_arp(net))
+    arp.update(fill_macs(read_arp(net), ips))
     own_mac = scanner_mac()
     cache = load_store("vendor_cache")
+    prev_by_ip = {}
+    for row in previous or []:
+        ip = str(row.get("ip") or "")
+        if ip:
+            prev_by_ip[ip] = row
     rows, new_count = [], 0
     for ip in ips:
-        mac = arp.get(ip) or (own_mac if ip == my_ip else "?")
+        earlier = prev_by_ip.get(ip) or {}
+        mac = known_mac(arp.get(ip)) or (known_mac(own_mac) if ip == my_ip else "") or known_mac(earlier.get("mac")) or "?"
         host, ports = info[ip]
-        vendor = vendor_of(mac, online, cache)
+        if not host:
+            host = earlier.get("hostname") or ""
+        if not ports:
+            ports = list(earlier.get("ports") or [])
+        vendor = vendor_of(mac, online, cache) or earlier.get("vendor") or ""
         name = "This computer" if ip == my_ip else known.get(mac, "")
-        if not name and mac not in ("?", "-"):
-            name = "NEW"
-            new_count += 1
-        rows.append({"ip": ip, "mac": mac, "vendor": vendor, "type": guess_type(vendor, ports, mac),
+        if not name:
+            old_name = earlier.get("name") or ""
+            if old_name and old_name != "NEW":
+                name = old_name
+            elif mac not in ("?", "-"):
+                name = "NEW"
+                new_count += 1
+        kind = guess_type(vendor, ports, mac) or earlier.get("type") or ""
+        rows.append({"ip": ip, "mac": mac, "vendor": vendor, "type": kind,
                      "hostname": host, "ports": ports, "name": name,
                      "confirmed": True if confirmed is None else ip in confirmed})
     if online:
@@ -767,7 +929,7 @@ def print_table(rows):
 
 def main():
     ap = argparse.ArgumentParser(description="WiFi network device scanner")
-    ap.add_argument("--subnet", help="for example 192.168.1.0/24 (default: this computer's /24)")
+    ap.add_argument("--subnet", default=os.environ.get("WIFI_SUBNET") or None, help="for example 192.168.1.0/24 (default: this computer's /24)")
     ap.add_argument("--no-ports", action="store_true", help="skip the port check")
     ap.add_argument("--online", action="store_true", help="look up unknown vendors online")
     ap.add_argument("--json", metavar="FILE", help="save the result as JSON")
@@ -777,9 +939,9 @@ def main():
     ap.add_argument("--token", default=os.environ.get("WIFI_INGEST_TOKEN", "9199"),
                     help="report token")
     ap.add_argument("--web", action="store_true", help="website: show the devices on this computer's WiFi")
-    ap.add_argument("--host", default="0.0.0.0", help="web bind address (default 0.0.0.0, so phones on this WiFi can open it)")
-    ap.add_argument("--port", type=int, default=8765, help="web port (default 8765)")
-    ap.add_argument("--interval", type=int, default=20, help="web rescan seconds (default 20)")
+    ap.add_argument("--host", default=os.environ.get("WIFI_HOST") or "0.0.0.0", help="web bind address (default 0.0.0.0, so phones on this WiFi can open it)")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8765), help="web port (default 8765)")
+    ap.add_argument("--interval", type=int, default=int(os.environ.get("WIFI_INTERVAL") or 20), help="web rescan seconds (default 20)")
     a = ap.parse_args()
 
     enable_color()

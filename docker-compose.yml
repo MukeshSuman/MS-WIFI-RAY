@@ -10,12 +10,22 @@ services:
     init: true
     cap_add:
       - NET_RAW
+    # Values deploy platform ke environment se, ya is folder ki .env file se aati hain.
     environment:
       WIFI_DATA_DIR: /data
-      WIFI_HOST: 0.0.0.0
-      PORT: "8765"
-      WIFI_INTERVAL: "20"
-      # WIFI_ADMIN_PASSWORD: apna-password
+      WIFI_ADMIN_USER: ${WIFI_ADMIN_USER:-admin}
+      WIFI_ADMIN_PASSWORD: ${WIFI_ADMIN_PASSWORD:-}
+      WIFI_SESSION_SECRET: ${WIFI_SESSION_SECRET:-}
+      WIFI_SESSION_DAYS: ${WIFI_SESSION_DAYS:-30}
+      PORT: ${PORT:-8765}
+      WIFI_HOST: ${WIFI_HOST:-0.0.0.0}
+      WIFI_INTERVAL: ${WIFI_INTERVAL:-20}
+      WIFI_SUBNET: ${WIFI_SUBNET:-}
+      WIFI_UNLOCK_CODE: ${WIFI_UNLOCK_CODE:-9199}
+      WIFI_REPORT_URL: ${WIFI_REPORT_URL:-}
+      WIFI_INGEST_TOKEN: ${WIFI_INGEST_TOKEN:-}
+      WIFI_SITE_ORIGIN: ${WIFI_SITE_ORIGIN:-}
+      WIFI_TRUST_PROXY: ${WIFI_TRUST_PROXY:-}
     volumes:
       - scanner-data:/data
 
