@@ -1,33 +1,21 @@
 FROM python:3.12-slim-bookworm
 
-# ping + `ip neigh` isi WiFi ke devices dekhne ke liye.
-# wireless-tools / iw Linux host pe SSID padhte hain.
+# `ip` neighbours padhne ke liye, ping sirf device page ke button ke liye.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        iproute2 \
-        iputils-ping \
-        iw \
-        libcap2-bin \
-        wireless-tools \
+    && apt-get install -y --no-install-recommends iproute2 iputils-ping libcap2-bin \
     && rm -rf /var/lib/apt/lists/* \
     && setcap cap_net_raw+ep "$(command -v ping)" \
     && groupadd --system --gid 1000 scanner \
     && useradd --system --uid 1000 --gid scanner --home-dir /app --shell /usr/sbin/nologin scanner \
-    && mkdir -p /app /data /seed \
+    && mkdir -p /app /data \
     && chown scanner:scanner /data
 
 WORKDIR /app
+COPY entrypoint.sh /app/
+COPY wifi_scanner /app/wifi_scanner
+RUN chmod 755 /app/entrypoint.sh && chmod -R a+rX /app
 
-COPY wifi_scanner.py wifi_web.py entrypoint.sh /app/
-RUN chmod 755 /app/entrypoint.sh \
-    && chown -R scanner:scanner /app /seed
-
-ENV PYTHONUNBUFFERED=1 \
-    WIFI_DATA_DIR=/data \
-    WIFI_HOST=0.0.0.0 \
-    PORT=8765 \
-    WIFI_INTERVAL=20
-
+ENV PYTHONUNBUFFERED=1 WIFI_DATA_DIR=/data PORT=8765
 EXPOSE 8765
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

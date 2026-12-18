@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiFi devices</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><h1>Network devices</h1><button type="button" id="logout">Logout</button></header>
+<nav>
+  <button type="button" id="tabNow" class="on">Connected now</button>
+  <button type="button" id="tabHistory">History</button>
+  <a class="btn" href="/api/history.csv" download="network-history.csv">Download CSV</a>
+</nav>
+<div class="meta"><div>Online <b id="onlineCount">0</b></div><div>Ever seen <b id="allCount">0</b></div><div id="status">Scanning...</div></div>
+<div id="nowView"><div class="panel" id="now"></div></div>
+<div id="historyView" hidden>
+  <div class="panel"><h2>All devices</h2><div id="all"></div></div>
+  <div class="panel"><h2>Connect / Disconnect (latest 200)</h2><div id="log"></div></div>
+</div>
+<div id="deviceView" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,5 +1,4 @@
-# WiFi devices tabhi dikhte hain jab container host ka network share kare.
-# Ye Linux pe kaam karta hai. Mac ka Docker WiFi ki ARP table nahi dekhta.
+# Devices tabhi dikhte hain jab container host ka network use kare (sirf Linux).
 services:
   wifi-scanner:
     build: .
@@ -10,7 +9,6 @@ services:
     init: true
     cap_add:
       - NET_RAW
-    # Values deploy platform ke environment se, ya is folder ki .env file se aati hain.
     environment:
       WIFI_DATA_DIR: /data
       WIFI_ADMIN_USER: ${WIFI_ADMIN_USER:-admin}
@@ -20,12 +18,8 @@ services:
       PORT: ${PORT:-8765}
       WIFI_HOST: ${WIFI_HOST:-0.0.0.0}
       WIFI_INTERVAL: ${WIFI_INTERVAL:-20}
+      WIFI_LEAVE_AFTER: ${WIFI_LEAVE_AFTER:-180}
       WIFI_SUBNET: ${WIFI_SUBNET:-}
-      WIFI_UNLOCK_CODE: ${WIFI_UNLOCK_CODE:-9199}
-      WIFI_REPORT_URL: ${WIFI_REPORT_URL:-}
-      WIFI_INGEST_TOKEN: ${WIFI_INGEST_TOKEN:-}
-      WIFI_SITE_ORIGIN: ${WIFI_SITE_ORIGIN:-}
-      WIFI_TRUST_PROXY: ${WIFI_TRUST_PROXY:-}
     volumes:
       - scanner-data:/data
 

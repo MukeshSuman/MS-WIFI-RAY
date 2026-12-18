@@ -16,3 +16,12 @@ data/
 .env
 .env.*
 !.env.example
+
+# history database
+*.db
+
+# Python project
+.venv/
+*.egg-info/
+build/
+dist/

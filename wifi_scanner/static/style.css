@@ -1,0 +1,32 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #121611; color: #e7f0df; font: 16px/1.4 ui-sans-serif, system-ui, sans-serif; }
+header, nav, .meta { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 14px 18px 0; }
+header { justify-content: space-between; }
+h1 { margin: 0; font-size: 26px; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+[hidden] { display: none !important; }
+button, a.btn { background: #243022; color: #e7f0df; border: 1px solid #3d4d38; border-radius: 8px;
+  padding: 8px 12px; cursor: pointer; font: inherit; text-decoration: none; }
+button.on { background: #31461c; border-color: #6d8f32; color: #d6ff6a; }
+button.link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; }
+input { background: #121611; color: #e7f0df; border: 1px solid #3d4d38; border-radius: 6px; padding: 6px 8px; font: inherit; }
+.panel { margin: 14px 18px; background: #1b2119; border: 1px solid #2c3528; border-radius: 12px; overflow: auto; padding: 12px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; white-space: nowrap; border-bottom: 1px solid #232a21; }
+th, .label { color: #9aa892; font-size: 13px; }
+.online { color: #5ddea0; font-weight: 700; }
+.offline { color: #9aa892; }
+.bad, .new { color: #ff8b8b; font-weight: 700; }
+.row { display: flex; gap: 6px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 14px 18px; }
+.card { background: #1b2119; border: 1px solid #2c3528; border-radius: 12px; padding: 12px; }
+.card b, .card span { display: block; }
+.dayrow { display: grid; grid-template-columns: 150px 1fr 80px; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
+.bar { position: relative; height: 16px; background: #121611; border: 1px solid #2c3528; border-radius: 4px; overflow: hidden; }
+.bar i { position: absolute; top: 0; bottom: 0; }
+.bar i.on { background: #5ddea0; }
+.bar i.gap { background: repeating-linear-gradient(45deg, #3d4d38 0 4px, #121611 4px 8px); }
+body.login { min-height: 100vh; display: grid; place-items: center; }
+body.login form { width: min(360px, calc(100% - 32px)); display: grid; gap: 10px; background: #1b2119;
+  border: 1px solid #3d4d38; border-radius: 14px; padding: 22px; }
